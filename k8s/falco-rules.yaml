@@ -1,0 +1,57 @@
+---
+# Custom Falco Rules — Fintech threat detection
+# Deployed as ConfigMap for Falco DaemonSet
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: falco-custom-rules
+  namespace: falco
+data:
+  fintech_rules.yaml: |
+    # Rule: detect shell spawned in container (lateral movement indicator)
+    - rule: Shell Spawned in Container
+      desc: A shell was spawned in a container — potential container escape or RCE
+      condition: >
+        spawned_process and container and
+        shell_procs and not proc.pname in (shell_procs)
+      output: >
+        Shell spawned in container (user=%user.name container=%container.name
+        image=%container.image.repository command=%proc.cmdline)
+      priority: WARNING
+      tags: [container, shell, mitre_execution]
+
+    # Rule: sensitive file read (credential access)
+    - rule: Read Sensitive File
+      desc: Sensitive file read by non-authorised process
+      condition: >
+        open_read and fd.name in (sensitive_files) and
+        not proc.name in (allowed_readers)
+      output: >
+        Sensitive file read (user=%user.name file=%fd.name
+        container=%container.name image=%container.image.repository)
+      priority: ERROR
+      tags: [filesystem, mitre_credential_access]
+
+    # Rule: outbound connection on unexpected port (data exfiltration)
+    - rule: Unexpected Outbound Connection
+      desc: Outbound connection on port other than 443 or 80
+      condition: >
+        outbound and not fd.sport in (443, 80, 53) and container and
+        not proc.name in (allowed_outbound_procs)
+      output: >
+        Unexpected outbound connection (user=%user.name container=%container.name
+        dport=%fd.sport raddr=%fd.rip)
+      priority: WARNING
+      tags: [network, mitre_exfiltration]
+
+    # Macro definitions
+    - macro: sensitive_files
+      condition: >
+        fd.name in (/etc/passwd, /etc/shadow, /etc/sudoers,
+                    /root/.ssh/authorized_keys, /proc/*/environ)
+
+    - macro: allowed_readers
+      condition: proc.name in (sshd, sudo, login, systemd)
+
+    - macro: allowed_outbound_procs
+      condition: proc.name in (curl, wget, python3, pip)
